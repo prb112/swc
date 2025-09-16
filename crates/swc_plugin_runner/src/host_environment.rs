@@ -1,4 +1,9 @@
+#[cfg(feature = "wasmer_support")]
 use wasmer::Memory;
+
+#[cfg(not(feature = "wasmer_support"))]
+#[derive(Clone)]
+pub struct Memory;
 
 /// An external environment state imported (declared in host, injected into
 /// guest) fn can access. This'll allow host to read from updated state from

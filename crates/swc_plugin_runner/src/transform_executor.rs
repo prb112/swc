@@ -13,7 +13,9 @@ use swc_common::{
     plugin::{diagnostics::PluginCorePkgDiagnostics, metadata::TransformPluginMetadataContext},
     SourceMap,
 };
+#[cfg(feature = "wasmer_support")]
 use wasmer::{AsStoreMut, FunctionEnv, Instance, Store, TypedFunction};
+#[cfg(feature = "wasmer_support")]
 use wasmer_wasix::{default_fs_backing, is_wasi_module, Runtime, WasiEnv, WasiFunctionEnv};
 
 #[cfg(feature = "__rkyv")]
@@ -27,21 +29,44 @@ use crate::{
     },
     memory_interop::write_into_memory_view,
 };
-use crate::{plugin_module_bytes::PluginModuleBytes, wasix_runtime::build_wasi_runtime};
+use crate::plugin_module_bytes::PluginModuleBytes;
+#[cfg(feature = "wasmer_support")]
+use crate::wasix_runtime::build_wasi_runtime;
+#[cfg(not(feature = "wasmer_support"))]
+use crate::wasix_runtime_stub::build_wasi_runtime;
 
 /// An internal state to the plugin transform.
 struct PluginTransformState {
     // Main transform interface plugin exports
+    #[cfg(feature = "wasmer_support")]
     exported_plugin_transform: TypedFunction<(u32, u32, u32, u32), u32>,
     // `__free` function automatically exported via swc_plugin sdk to allow deallocation in guest
     // memory space
+    #[cfg(feature = "wasmer_support")]
     exported_plugin_free: TypedFunction<(u32, u32), u32>,
     // `__alloc` function automatically exported via swc_plugin sdk to allow allocation in guest
     // memory space
+    #[cfg(feature = "wasmer_support")]
     exported_plugin_alloc: TypedFunction<u32, u32>,
+    
+    #[cfg(not(feature = "wasmer_support"))]
+    exported_plugin_transform: (),
+    #[cfg(not(feature = "wasmer_support"))]
+    exported_plugin_free: (),
+    #[cfg(not(feature = "wasmer_support"))]
+    exported_plugin_alloc: (),
+    #[cfg(feature = "wasmer_support")]
     wasi_env: Option<WasiFunctionEnv>,
+    #[cfg(feature = "wasmer_support")]
     instance: Instance,
+    #[cfg(feature = "wasmer_support")]
     store: Store,
+    #[cfg(not(feature = "wasmer_support"))]
+    wasi_env: Option<()>,
+    #[cfg(not(feature = "wasmer_support"))]
+    instance: (),
+    #[cfg(not(feature = "wasmer_support"))]
+    store: (),
     transform_result: Arc<Mutex<Vec<u8>>>,
     #[allow(unused)]
     plugin_core_diag: PluginCorePkgDiagnostics,
@@ -176,7 +201,10 @@ pub struct TransformExecutor {
     plugin_env_vars: Option<Arc<Vec<swc_atoms::Atom>>>,
     plugin_config: Option<serde_json::Value>,
     module_bytes: Box<dyn PluginModuleBytes>,
+    #[cfg(feature = "wasmer_support")]
     runtime: Option<Arc<dyn Runtime + Send + Sync>>,
+    #[cfg(not(feature = "wasmer_support"))]
+    runtime: Option<()>,
 }
 
 #[cfg(feature = "__rkyv")]
@@ -192,8 +220,10 @@ impl TransformExecutor {
         metadata_context: &Arc<TransformPluginMetadataContext>,
         plugin_env_vars: Option<Arc<Vec<swc_atoms::Atom>>>,
         plugin_config: Option<serde_json::Value>,
-        runtime: Option<Arc<dyn Runtime + Send + Sync>>,
+        #[cfg(feature = "wasmer_support")] runtime: Option<Arc<dyn Runtime + Send + Sync>>,
+        #[cfg(not(feature = "wasmer_support"))] runtime: Option<()>,
     ) -> Self {
+        #[cfg(feature = "wasmer_support")]
         let runtime = if runtime.is_some() {
             runtime
         } else {
@@ -202,6 +232,9 @@ impl TransformExecutor {
             // unexpected failure
             build_wasi_runtime(None)
         };
+        
+        #[cfg(not(feature = "wasmer_support"))]
+        let runtime = None;
 
         Self {
             source_map: source_map.clone(),
@@ -216,6 +249,7 @@ impl TransformExecutor {
 
     // Import, export, and create memory for the plugin to communicate between host
     // and guest then acquire necessary exports from the plugin.
+    #[cfg(feature = "wasmer_support")]
     fn setup_plugin_env_exports(&mut self) -> Result<PluginTransformState, Error> {
         // First, compile plugin module bytes into wasmer::Module and get the
         // corresponding store
@@ -387,9 +421,24 @@ impl TransformExecutor {
             transform_result,
             plugin_core_diag: diag_result,
         })
+}
+
+#[cfg(not(feature = "wasmer_support"))]
+pub fn transform(
+    &mut self,
+    _program: &PluginSerializedBytes,
+    _should_enable_comments_proxy: Option<bool>,
+) -> Result<PluginSerializedBytes, Error> {
+    Err(anyhow!("Wasmer support is not enabled. Please rebuild with the 'wasmer_support' feature."))
+}
+    
+    #[cfg(not(feature = "wasmer_support"))]
+    fn setup_plugin_env_exports(&mut self) -> Result<PluginTransformState, Error> {
+        Err(anyhow!("Wasmer support is not enabled. Please rebuild with the 'wasmer_support' feature."))
     }
 
     #[tracing::instrument(level = "info", skip_all)]
+    #[cfg(feature = "wasmer_support")]
     pub fn transform(
         &mut self,
         program: &PluginSerializedBytes,

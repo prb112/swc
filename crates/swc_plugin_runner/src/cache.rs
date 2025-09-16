@@ -11,16 +11,20 @@ use enumset::EnumSet;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use swc_common::sync::{Lazy, OnceCell};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "wasmer_support"))]
 use wasmer::{sys::BaseTunables, sys::CpuFeature, sys::Target, sys::Triple, Engine};
+#[cfg(feature = "wasmer_support")]
 use wasmer::{Module, Store};
-#[cfg(all(not(target_arch = "wasm32"), feature = "filesystem_cache"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "filesystem_cache", feature = "wasmer_support"))]
 use wasmer_cache::{Cache as WasmerCache, FileSystemCache, Hash};
 
 use crate::{
     plugin_module_bytes::{CompiledPluginModuleBytes, PluginModuleBytes, RawPluginModuleBytes},
-    wasix_runtime::new_store,
 };
+#[cfg(feature = "wasmer_support")]
+use crate::wasix_runtime::new_store;
+#[cfg(not(feature = "wasmer_support"))]
+use crate::wasix_runtime_stub::new_store;
 
 /// Version for bytecode cache stored in local filesystem.
 ///
@@ -48,7 +52,10 @@ pub struct PluginModuleCacheInner {
     // A naive hashmap to the compiled plugin modules.
     // Current it doesn't have any invalidation or expiration logics like lru,
     // having a lot of plugins may create some memory pressure.
+    #[cfg(feature = "wasmer_support")]
     compiled_module_bytes: FxHashMap<String, (wasmer::Store, wasmer::Module)>,
+    #[cfg(not(feature = "wasmer_support"))]
+    compiled_module_bytes: FxHashMap<String, ((), ())>,
 }
 
 impl PluginModuleCacheInner {
@@ -95,10 +102,20 @@ impl PluginModuleCacheInner {
     /// this to store compiled module bytes. CompiledModuleBytes provides way to
     /// create it via RawModuleBytes, so there's no practical reason to
     /// store raw bytes most cases.
+    #[cfg(feature = "wasmer_support")]
     pub fn insert_compiled_module_bytes(
         &mut self,
         key: String,
         value: (wasmer::Store, wasmer::Module),
+    ) {
+        self.compiled_module_bytes.insert(key, value);
+    }
+    
+    #[cfg(not(feature = "wasmer_support"))]
+    pub fn insert_compiled_module_bytes(
+        &mut self,
+        key: String,
+        value: ((), ()),
     ) {
         self.compiled_module_bytes.insert(key, value);
     }
@@ -149,6 +166,7 @@ impl PluginModuleCacheInner {
     pub fn get(&self, key: &str) -> Option<Box<dyn PluginModuleBytes>> {
         // Look for compiled module bytes first, it is the cheapest way to get compile
         // wasmer::Module.
+        #[cfg(feature = "wasmer_support")]
         if let Some(compiled_module) = self.compiled_module_bytes.get(key) {
             return Some(Box::new(CompiledPluginModuleBytes::new(
                 key.to_string(),
@@ -156,9 +174,18 @@ impl PluginModuleCacheInner {
                 Store::new(compiled_module.0.engine().clone()),
             )));
         }
+        
+        #[cfg(not(feature = "wasmer_support"))]
+        if let Some(compiled_module) = self.compiled_module_bytes.get(key) {
+            return Some(Box::new(CompiledPluginModuleBytes::new(
+                key.to_string(),
+                (),
+                (),
+            )));
+        }
 
         // Next, read serialzied bytes from filesystem cache.
-        #[cfg(all(not(target_arch = "wasm32"), feature = "filesystem_cache"))]
+        #[cfg(all(not(target_arch = "wasm32"), feature = "filesystem_cache", feature = "wasmer_support"))]
         if let Some(fs_cache_store) = &self.fs_cache_store {
             let hash = self.fs_cache_hash_store.get(key)?;
             let store = new_store();
@@ -215,7 +242,7 @@ impl PluginModuleCache {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "filesystem_cache"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "filesystem_cache", feature = "wasmer_support"))]
 #[tracing::instrument(level = "info", skip_all)]
 fn create_filesystem_cache(filesystem_cache_root: Option<&str>) -> Option<FileSystemCache> {
     let mut root_path = if let Some(root) = filesystem_cache_root {

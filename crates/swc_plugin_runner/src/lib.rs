@@ -13,7 +13,10 @@ mod imported_fn;
 mod memory_interop;
 pub mod plugin_module_bytes;
 mod transform_executor;
+#[cfg(feature = "wasmer_support")]
 pub mod wasix_runtime;
+#[cfg(not(feature = "wasmer_support"))]
+pub mod wasix_runtime_stub;
 
 use plugin_module_bytes::PluginModuleBytes;
 
@@ -28,7 +31,10 @@ pub fn create_plugin_transform_executor(
     plugin_env_vars: Option<Arc<Vec<swc_atoms::Atom>>>,
     plugin_module: Box<dyn PluginModuleBytes>,
     plugin_config: Option<serde_json::Value>,
+    #[cfg(feature = "wasmer_support")]
     runtime: Option<Arc<dyn wasmer_wasix::Runtime + Send + Sync>>,
+    #[cfg(not(feature = "wasmer_support"))]
+    runtime: Option<()>,
 ) -> TransformExecutor {
     TransformExecutor::new(
         plugin_module,

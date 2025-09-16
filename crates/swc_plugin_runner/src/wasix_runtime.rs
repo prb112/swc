@@ -1,4 +1,5 @@
 #![allow(unused)]
+#![cfg(feature = "wasmer_support")]
 
 use std::{path::PathBuf, sync::Arc};
 
