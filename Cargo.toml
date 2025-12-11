@@ -324,3 +324,11 @@ opt-level = 3
 
     [profile.release.package.napi]
     opt-level = "s"
+
+[patch.crates-io]
+wasmer-vm = { git = "https://github.com/prb112/wasmer", branch = "fix-ppc64le" }
+wasmer-compiler = { git = "https://github.com/prb112/wasmer", branch = "fix-ppc64le" }
+wasmer-compiler-cranelift = { git = "https://github.com/prb112/wasmer", branch = "fix-ppc64le" }
+wasmer-types = { git = "https://github.com/prb112/wasmer", branch = "fix-ppc64le" }
+wasmer = { git = "https://github.com/prb112/wasmer", branch = "fix-ppc64le" }
+
